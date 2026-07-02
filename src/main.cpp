@@ -1,9 +1,9 @@
-#include <iostream>
 #include <print>
 #include <thread>
 #include <vector>
 
 #include "fyra/audio_engine.hpp"
+#include "fyra/ui.hpp"
 #include "fyra/sync/spsc_queue.hpp"
 
 std::vector<std::jthread> thread_vector;
@@ -15,38 +15,52 @@ int main(int, char**)
         auto queue = std::make_shared<
             fyra::sync::spsc_queue<std::vector<uint8_t>, 1024>>();
 
-        auto engine = std::make_shared<fyra::audio_engine>(queue);
+        // Ses cihazı hazır değilse (ör. exclusive mode formatı desteklenmiyorsa)
+        // uygulamanın komple çökmesi yerine sadece sesi devre dışı bırakıp UI'ı aç.
+        try
+        {
+            auto engine = std::make_shared<fyra::audio_engine>(queue);
 
-        thread_vector.emplace_back(
-            [engine](std::stop_token token)
-            {
-                engine->run(std::move(token));
-            });
-
-        // Simple producer to see if we can play WAV file
-        thread_vector.emplace_back(
-            [queue](std::stop_token token)
-            {
-                FILE* f = fopen(R"(..\..\..\music\sample_2.wav)", "rb");
-                fseek(f, 44, 0);
-
-                uint8_t buffer[4096];
-
-                while (!feof(f) && !token.stop_requested())
+            thread_vector.emplace_back(
+                [engine](std::stop_token token)
                 {
-                    const auto read = fread(buffer, 1, 4096, f);
+                    engine->run(std::move(token));
+                });
 
-                    while (!queue->push(std::vector<uint8_t>{buffer, buffer + read}))
-                        std::this_thread::yield();
+            thread_vector.emplace_back(
+                [queue](std::stop_token token)
+                {
+                    FILE* f = fopen(R"(C:\Users\barin\Desktop\fyra\music\sample_1.wav)", "rb");
+                    if (f)
+                    {
+                        fseek(f, 44, 0);
 
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-                }
+                        uint8_t buffer[4096];
 
-                fclose(f);
-            });
+                        while (!feof(f) && !token.stop_requested())
+                        {
+                            const auto read = fread(buffer, 1, 4096, f);
 
-        std::println("Press Enter to abort...");
-        std::cin.get();
+                            while (!queue->push(std::vector<uint8_t>{buffer, buffer + read}))
+                                std::this_thread::yield();
+
+                            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                        }
+
+                        fclose(f);
+                    }
+                });
+        }
+        catch (const std::exception& e)
+        {
+            std::println("Ses motoru baslatilamadi (ses devre disi): {}", e.what());
+        }
+
+        fyra::UI ui;
+        ImVec4 clear_color = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
+
+        while (ui.new_frame())
+            ui.render(clear_color);
 
         for (auto& i : thread_vector)
             i.request_stop();
@@ -56,6 +70,6 @@ int main(int, char**)
     }
     catch (const std::exception& e)
     {
-        std::println("{}", e.what());
+        std::println("Error: {}", e.what());
     }
 }
